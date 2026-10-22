@@ -355,7 +355,7 @@ export async function loadAssessmentConfig(agentDir: string): Promise<Assessment
     const provider = value.hindsight.provider ?? 'typesafe';
     if (provider !== 'typesafe' && provider !== 'cloudflare') throw new Error();
     const selected = provider === 'cloudflare' ? value.hindsight : value;
-    const model = selected.model ?? (provider === 'cloudflare' ? 'clef' : 'jev-1.13.0'),
+    const model = selected.model ?? (provider === 'cloudflare' ? 'clef' : 'jev-1.14.0'),
       timeoutMs = value.hindsight.timeoutMs ?? value.timeoutMs ?? 3000,
       apiKeyFile = selected.apiKeyFile;
     if (

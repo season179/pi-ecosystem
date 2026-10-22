@@ -160,7 +160,7 @@ it('a hung preflight cannot block a single-call answer or dispatch after settlem
     server = new Server(),
     held = hold();
   deferred.loadAssessmentConfig = () =>
-    held.promise.then(() => ({ kind: 'enabled', model: 'jev-1.13.0', timeoutMs: 2000 }));
+    held.promise.then(() => ({ kind: 'enabled', model: 'jev-1.14.0', timeoutMs: 2000 }));
   const subject = await sdk(r, server, persisted(r), [message('Immediate reply')], {
     mode: 'read-only',
   });

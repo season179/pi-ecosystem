@@ -115,13 +115,13 @@ function fakeJev(
       if (questions.allocation) {
         const labels = Object.keys((questions.allocation as any).criteria);
         return {
-          model: 'jev-1.13.0',
+          model: 'jev-1.14.0',
           answers: { allocation: allocate(labels, state) },
           usage: { inputTokens: 900, outputTokens: 20 },
         };
       }
       return {
-        model: 'jev-1.13.0',
+        model: 'jev-1.14.0',
         answers: profile?.(questions as Record<string, any>) ?? {
           difficulty: choice(['easy', 'medium', 'hard', 'insufficient_context'], 'easy', 0.9),
           quick_inline: { type: 'noul', noul: 0.2 },
@@ -517,7 +517,7 @@ describe('Jev transport', () => {
     writeFileSync(
       join(dir, 'typesafe.json'),
       JSON.stringify({
-        model: 'jev-1.13.0',
+        model: 'jev-1.14.0',
         timeoutMs: 30000,
         apiKeyFile: 'typesafe.key',
         memory: { enabled: true },
@@ -547,6 +547,6 @@ describe('Jev transport', () => {
     assert.equal(calls.length, 2);
     assert.equal(calls[0]!.url, 'https://api.typesafe.ai/v1/systemone');
     assert.equal(calls[0]!.auth, `Bearer ${KEY}`);
-    assert.equal(calls[0]!.body.model, 'jev-1.13.0');
+    assert.equal(calls[0]!.body.model, 'jev-1.14.0');
   });
 });

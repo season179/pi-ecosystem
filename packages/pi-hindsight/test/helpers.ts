@@ -430,7 +430,7 @@ export function jev(answers: Array<number | number[] | 'error' | 'hang' | (() =>
     if (next === 'error') return new Response('{}', { status: 500 });
     return new Response(
       JSON.stringify({
-        model: 'jev-1.13.0',
+        model: 'jev-1.14.0',
         answers: Object.fromEntries(
           Object.keys(body.questions).map((key, i) => [
             key,

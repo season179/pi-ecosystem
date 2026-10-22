@@ -16,7 +16,7 @@ const root = () => {
 };
 const configure = (agentDir: string, extra: Record<string, unknown> = {}) =>
   typesafe(agentDir, {
-    model: 'jev-1.13.0',
+    model: 'jev-1.14.0',
     apiKeyFile: 'typesafe.key',
     hindsight: {
       enabled: true,
@@ -108,7 +108,7 @@ it('does not inherit TypeSafe credentials; rejects bad routes and supports the p
   expect(await loadKey(dir, 'cloudflare.key', cfg.provider)).toBe('canonical-token');
   for (const invalid of [
     { provider: 'unknown' },
-    { model: 'jev-1.13.0' },
+    { model: 'jev-1.14.0' },
     { accountId: '../other' },
   ]) {
     configure(dir, invalid);

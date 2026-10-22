@@ -1732,7 +1732,7 @@ describe('herdr_select tool', () => {
           };
       return new Response(
         JSON.stringify({
-          model: 'jev-1.13.0',
+          model: 'jev-1.14.0',
           answers,
           usage: { input_tokens: 10, output_tokens: 2 },
         }),
