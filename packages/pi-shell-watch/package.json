@@ -1,0 +1,39 @@
+{
+  "name": "@season179/pi-shell-watch",
+  "version": "26.11.0",
+  "description": "Run bounded shell jobs in Pi and get notified when they finish.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/season179/pi-ecosystem.git",
+    "directory": "packages/pi-shell-watch"
+  },
+  "keywords": [
+    "pi",
+    "pi-package",
+    "pi-extension",
+    "shell",
+    "watch"
+  ],
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/extensions/shell.ts"
+    ]
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}
