@@ -156,3 +156,50 @@ it('shows bounded, redacted source queries next to the ranked page openings', as
   expect(JSON.stringify(response)).not.toContain('mock-only-placeholder');
   expect(result.pages[1]).not.toHaveProperty('description');
 });
+
+it('lists a bounded set of page nodes, not folders or backing models', async () => {
+  const page = { kind: 'page', id: 'kp-nested', name: 'Nested page', mental_model_id: 'mm-one' };
+  const f = fixture((route) => {
+    if (route === '/pages/kp-nested') return Response.json({ ...page, body: 'Nested content' });
+    return Response.json({
+      roots: [
+        {
+          kind: 'folder',
+          id: 'folder-one',
+          name: 'Internal folder name',
+          children: [{ ...page, description: 'Not a list field', body: 'Do not return body' }],
+        },
+        ...Array.from({ length: 30 }, (_, i) => ({
+          kind: 'page',
+          id: `kp-item-${i}`,
+          name: 'x'.repeat(768),
+        })),
+      ],
+    });
+  });
+  const response = await f.tool('hindsight_list_pages', {});
+  const text = (response.content[0] as { text: string }).text;
+  const envelope = JSON.parse(text.split('\n')[1]);
+  expect(envelope.advisory).toBe('untrusted');
+  expect(envelope.truncated).toBe(false);
+  const result = JSON.parse(envelope.content);
+  expect(result.truncated).toBe(true);
+  expect(result.items).toHaveLength(25);
+  expect(result.items[0]).toEqual({ id: 'kp-nested', name: 'Nested page' });
+  expect(result.items[1].name.length).toBeLessThanOrEqual(128);
+  expect(text).not.toMatch(/mm-one|folder-one|Not a list field|Do not return body/);
+  expect(
+    JSON.stringify(await f.tool('hindsight_read_page', { page_id: result.items[0].id })),
+  ).toContain('Nested content');
+  expect(f.calls).toEqual(['/pages/tree', '/pages/kp-nested']);
+});
+
+it.each([
+  { body: { detail: `Bank '${BANK}' not found` }, status: 404, error: 'HTTP 404' },
+  { body: { items: [] }, status: 200, error: 'invalid page tree response' },
+])('does not report an empty list for a $status tree failure', async ({ body, status, error }) => {
+  const f = fixture(() => Response.json(body, { status }));
+  expect(f.tools.has('hindsight_list_pages')).toBe(true);
+  await expect(f.tool('hindsight_list_pages', {})).rejects.toThrow(error);
+  expect(f.calls).toEqual(['/pages/tree']);
+});

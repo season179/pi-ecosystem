@@ -74,6 +74,7 @@ type Scope = 'project' | 'global';
 
 const PAGE_REFRESH_MAX = 10;
 const PAGE_DESCRIPTION_MAX_CHARS = 512;
+const PAGE_LIST_NAME_MAX_CHARS = 128;
 const PAGE_SEARCH_SNIPPET_NOTE =
   'Results are ranked pages. Each snippet is the opening of its page, not the passage that matched. Results are not filtered by relevance.';
 
@@ -467,6 +468,28 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
         },
       });
     }
+
+    pi.registerTool({
+      name: 'hindsight_list_pages',
+      label: 'List pages',
+      description:
+        'List up to 25 existing page IDs and names in this repository bank. Use hindsight_read_page for the full page. Does not generate pages.',
+      parameters: Type.Object({}),
+      async execute(_id, _args, signal, _update, ctx) {
+        return timed(ctx, 'hindsight_list_pages', async () => {
+          const target = operation(ctx, false, signal);
+          const { items, truncated } = await target.client.listPages();
+          target.guard();
+          return result({
+            items: items.map(({ id, name }) => ({
+              id,
+              name: redact(name).slice(0, PAGE_LIST_NAME_MAX_CHARS),
+            })),
+            truncated,
+          });
+        });
+      },
+    });
 
     pi.registerTool({
       name: 'hindsight_retain',

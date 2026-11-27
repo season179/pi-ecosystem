@@ -53,6 +53,7 @@ export interface ClientOptions {
 export const RECALL_DEFAULTS = { types: ['world', 'experience', 'observation'], budget: 'low', max_tokens: 2000 };
 const CURATION_PAGE = 200; // keeps each list response well under the 1 MiB body limit
 const CURATION_MAX_FACTS = 5000;
+const PAGE_LIST_MAX = 25;
 
 function isRouteNotFound(text: string): boolean {
   try {
@@ -179,6 +180,28 @@ export class HindsightClient {
   async getPage(id: string): Promise<unknown> {
     const suffix = `/${encodeURIComponent(id)}`;
     return shapePage(await this.getWithLegacyRoute(this.bankUrl(`/pages${suffix}`), this.bankUrl(`/knowledge-base/pages${suffix}`)));
+  }
+  async listPages(): Promise<{ items: Array<{ id: string; name: string }>; truncated: boolean }> {
+    const value = await this.request('GET', this.bankUrl('/pages/tree'));
+    const invalid = () => new Error('Hindsight invalid page tree response');
+    if (!Array.isArray(value?.roots)) throw invalid();
+    const nodes = [...value.roots].reverse();
+    const items: Array<{ id: string; name: string }> = [];
+    while (nodes.length) {
+      const node = nodes.pop();
+      if (node?.kind === 'folder') {
+        const children = node.children ?? [];
+        if (!Array.isArray(children)) throw invalid();
+        for (let i = children.length - 1; i >= 0; i--) nodes.push(children[i]);
+      } else {
+        if (node?.kind !== 'page' || typeof node.id !== 'string' ||
+            !/^[A-Za-z0-9_-]{1,256}$/.test(node.id) || typeof node.name !== 'string')
+          throw invalid();
+        if (items.length === PAGE_LIST_MAX) return { items, truncated: true };
+        items.push({ id: node.id, name: node.name });
+      }
+    }
+    return { items, truncated: false };
   }
   /** Fact detail (0.10.1): the kind is `type`, unlike list items' `fact_type`. */
   fact(id: string): Promise<any> {

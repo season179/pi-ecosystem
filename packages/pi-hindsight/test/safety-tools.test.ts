@@ -34,6 +34,7 @@ describe('modes, privacy and identified tools', () => {
       } as any),
     ).toBeUndefined();
     await expect(off.tool('hindsight_reflect', { query: 'question' })).rejects.toThrow('off');
+    await expect(off.tool('hindsight_list_pages', {})).rejects.toThrow('off');
     expect(server.calls).toHaveLength(0);
     expect([...off.tools.keys()]).toEqual([
       'hindsight_reflect',
@@ -41,6 +42,7 @@ describe('modes, privacy and identified tools', () => {
       'hindsight_search_knowledge_pages',
       'hindsight_read_page',
       'hindsight_read_knowledge_page',
+      'hindsight_list_pages',
       'hindsight_retain',
       'hindsight_manage_fact',
     ]);
