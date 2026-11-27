@@ -53,6 +53,18 @@ export interface ClientOptions {
 export const RECALL_DEFAULTS = { types: ['world', 'experience', 'observation'], budget: 'low', max_tokens: 2000 };
 const CURATION_PAGE = 200; // keeps each list response well under the 1 MiB body limit
 const CURATION_MAX_FACTS = 5000;
+const PAGE_LIST_MAX = 25;
+
+function isRouteNotFound(text: string): boolean {
+  try {
+    const body: unknown = JSON.parse(text);
+    return body !== null && typeof body === 'object' && Object.keys(body).length === 1 &&
+      'detail' in body && body.detail === 'Not Found';
+  } catch {
+    return false;
+  }
+}
+
 export class HindsightClient {
   constructor(readonly options: ClientOptions) {}
   bankUrl(suffix = ''): string {
@@ -73,9 +85,9 @@ export class HindsightClient {
             body: body === undefined ? undefined : JSON.stringify(body),
           });
           guard(); signal.throwIfAborted();
+          const routeProbe = response.status === 404 && allowMissing === 'route';
           if (response.status === 404 && allowMissing === true) { await response.body?.cancel(); resolve(undefined); return; }
-          const probeMissingRoute = response.status === 404 && allowMissing === 'route';
-          if (!response.ok && !probeMissingRoute) { await response.body?.cancel(); throw new Error(`Hindsight HTTP ${response.status}; no automatic retry`); }
+          if (!response.ok && !routeProbe) { await response.body?.cancel(); throw new Error(`Hindsight HTTP ${response.status}; no automatic retry`); }
           const reader = response.body?.getReader();
           const chunks: Uint8Array[] = []; let bytes = 0;
           if (reader) try {
@@ -88,12 +100,11 @@ export class HindsightClient {
             }
           } finally { reader.releaseLock(); }
           const text = Buffer.concat(chunks).toString('utf8');
-          const value = text ? JSON.parse(text) : {};
-          if (probeMissingRoute) {
-            if (value?.detail !== 'Not Found') throw new Error('Hindsight HTTP 404; no automatic retry');
+          if (routeProbe) {
+            if (!isRouteNotFound(text)) throw new Error('Hindsight HTTP 404; no automatic retry');
             resolve(undefined);
           } else {
-            resolve(value);
+            resolve(text ? JSON.parse(text) : {});
           }
         } catch (error) {
           // Never expose fetch URLs, tokens, server bodies or parser excerpts.
@@ -160,14 +171,54 @@ export class HindsightClient {
     if (typeof value?.text !== 'string') throw new Error('Hindsight invalid Reflect response');
     return value.text.trim();
   }
-  async searchKnowledgePages(query: string, limit: number): Promise<unknown> {
-    // Missing API is an error, not a fabricated empty result or automatic generation.
-    const value = await this.request('GET', this.bankUrl(`/knowledge-base/search?q=${encodeURIComponent(query)}&limit=${limit}`));
-    if (!Array.isArray(value?.results)) throw new Error('Hindsight invalid knowledge-page search response');
-    return value.results.map((x: any) => ({ id: x.id, name: x.name, snippet: x.snippet ?? '', score: x.score ?? 0 }));
+  private async getWithLegacyRoute(canonical: string, legacy: string): Promise<any> {
+    const value = await this.request('GET', canonical, undefined, 'route');
+    return value === undefined ? this.request('GET', legacy) : value;
   }
-  async getPage(id: string): Promise<unknown> {
-    return shapePage(await this.request('GET', this.bankUrl(`/knowledge-base/pages/${encodeURIComponent(id)}`)));
+  async searchKnowledgePages(query: string, limit: number): Promise<{
+    hits: Array<{ id: string; name: string; snippet: string; sourceQuery?: string }>;
+    truncated: boolean;
+  }> {
+    const suffix = `/search?q=${encodeURIComponent(query)}&limit=${limit}`;
+    const value = await this.getWithLegacyRoute(this.bankUrl(`/pages${suffix}`), this.bankUrl(`/knowledge-base${suffix}`));
+    if (!Array.isArray(value?.results)) throw new Error('Hindsight invalid knowledge-page search response');
+    const hits = value.results.slice(0, limit).map((x: any) => {
+      if (typeof x?.id !== 'string' || !x.id.length || x.id.length > 256 ||
+          typeof x.name !== 'string' || (x.snippet != null && typeof x.snippet !== 'string'))
+        throw new Error('Hindsight invalid knowledge-page search response');
+      return {
+        id: x.id, name: x.name, snippet: x.snippet ?? '',
+        ...(typeof x.source_query === 'string' ? { sourceQuery: x.source_query } : {}),
+      };
+    });
+    return { hits, truncated: hits.length < value.results.length };
+  }
+  async getPage(id: string) {
+    const suffix = `/${encodeURIComponent(id)}`;
+    const page = await this.getWithLegacyRoute(this.bankUrl(`/pages${suffix}`), this.bankUrl(`/knowledge-base/pages${suffix}`));
+    return shapePage(page, id);
+  }
+  async listPages(): Promise<{ items: Array<{ id: string; name: string }>; truncated: boolean }> {
+    const value = await this.request('GET', this.bankUrl('/pages/tree'));
+    const invalid = () => new Error('Hindsight invalid page tree response');
+    if (!Array.isArray(value?.roots)) throw invalid();
+    const nodes = [...value.roots].reverse();
+    const items: Array<{ id: string; name: string }> = [];
+    while (nodes.length) {
+      const node = nodes.pop();
+      if (node?.kind === 'folder') {
+        const children = node.children ?? [];
+        if (!Array.isArray(children)) throw invalid();
+        for (let i = children.length - 1; i >= 0; i--) nodes.push(children[i]);
+      } else {
+        if (node?.kind !== 'page' || typeof node.id !== 'string' ||
+            !/^[A-Za-z0-9_-]{1,256}$/.test(node.id) || typeof node.name !== 'string')
+          throw invalid();
+        if (items.length === PAGE_LIST_MAX) return { items, truncated: true };
+        items.push({ id: node.id, name: node.name });
+      }
+    }
+    return { items, truncated: false };
   }
   /** Fact detail (0.10.1): the kind is `type`, unlike list items' `fact_type`. */
   fact(id: string): Promise<any> {
@@ -235,11 +286,12 @@ export class HindsightClient {
     return accepted;
   }
 }
-// Official page response shaping: don't send body twice or the generation trace.
-export function shapePage(page: unknown): unknown {
+function shapePage(page: unknown, id: string) {
   const p = (page ?? {}) as Record<string, unknown>;
-  const body = typeof p.body === 'string' && p.body.trim() ? p.body : p.markdown;
-  return { id: p.id, name: p.name,
+  const body = typeof p.body === 'string' && (p.body.trim() || typeof p.markdown !== 'string') ? p.body : p.markdown;
+  if (p.id !== id || typeof p.name !== 'string' || typeof body !== 'string')
+    throw new Error('Hindsight invalid page response');
+  return { id, name: p.name,
     ...(p.description ? { description: p.description } : {}),
     ...(Array.isArray(p.tags) && p.tags.length ? { tags: p.tags } : {}),
     ...(p.timestamp ? { last_updated_at: p.timestamp } : {}), body };

@@ -32,6 +32,8 @@ import {
   safeError,
   textOf,
   untrusted,
+  untrustedVerbatim,
+  UNTRUSTED_MAX_CHARS,
   type Mode,
 } from './safety.js';
 import {
@@ -74,6 +76,11 @@ interface Destination {
 type Scope = 'project' | 'global';
 
 const PAGE_REFRESH_MAX = 10;
+const PAGE_DESCRIPTION_MAX_CHARS = 512;
+const PAGE_NAME_MAX_CHARS = 128;
+const PAGE_SNIPPET_MAX_CHARS = 512;
+const PAGE_SEARCH_SNIPPET_NOTE =
+  'Results are ranked pages. Each snippet is the opening of its page, not the passage that matched. Results are not filtered by relevance.';
 
 export interface ExtensionOptions {
   /** Test seams only; production uses official config and Pi CLI flags. */
@@ -371,10 +378,13 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
       });
     }
 
-    const result = (value: unknown, echoes: string[] = []) => ({
-      content: [{ type: 'text' as const, text: untrusted(value) }],
-      details: { hindsight: { echoTexts: echoes.map(redact) } },
+    const toolResult = (text: string, echoTexts: string[]) => ({
+      content: [{ type: 'text' as const, text }],
+      details: { hindsight: { echoTexts } },
     });
+
+    const result = (value: unknown, echoes: string[] = []) =>
+      toolResult(untrusted(value), echoes.map(redact));
 
     async function serialized<T>(fn: () => Promise<T>): Promise<T> {
       if (busy)
@@ -414,41 +424,92 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
       },
     });
 
-    pi.registerTool({
-      name: 'hindsight_search_knowledge_pages',
-      label: 'Search knowledge pages',
-      description:
-        'Search existing official Hindsight Knowledge Pages in this repository bank. Does not seed or generate pages.',
-      parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 64000 }) }),
-      async execute(_id, args, signal, _update, ctx) {
-        return timed(ctx, 'hindsight_search_knowledge_pages', async () => {
-          const target = operation(ctx, false, signal);
-          const pages = await target.client.searchKnowledgePages(
-            inputText(args.query),
-            Math.min(50, Math.max(1, target.cfg.pageSearchLimit)),
-          );
-          target.guard();
-          const hits = pages as Array<{ id: string; name: string; snippet: string }>;
-          return result(
-            { pages: hits.map((p) => ({ page: p.name, page_id: p.id, snippet: p.snippet })) },
-            hits.map((p) => p.snippet),
-          );
-        });
-      },
-    });
+    for (const name of ['hindsight_search_pages', 'hindsight_search_knowledge_pages']) {
+      pi.registerTool({
+        name,
+        label: 'Search knowledge pages',
+        description: `Search existing Hindsight pages in this repository bank. ${PAGE_SEARCH_SNIPPET_NOTE} Use hindsight_read_page for the full page.`,
+        parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 64000 }) }),
+        async execute(_id, args, signal, _update, ctx) {
+          return timed(ctx, name, async () => {
+            const target = operation(ctx, false, signal);
+            const { hits, truncated } = await target.client.searchKnowledgePages(
+              inputText(args.query),
+              Math.min(50, Math.max(1, target.cfg.pageSearchLimit)),
+            );
+            target.guard();
+            const pages: Array<{
+              page: string;
+              page_id: string;
+              description?: string;
+              snippet: string;
+            }> = [];
+            const payload = { snippet_note: PAGE_SEARCH_SNIPPET_NOTE, pages, truncated: false };
+            let size = JSON.stringify(payload).length;
+            for (const p of hits) {
+              const description = redact(p.sourceQuery ?? '')
+                .trim()
+                .slice(0, PAGE_DESCRIPTION_MAX_CHARS);
+              const page = {
+                page: redact(p.name).slice(0, PAGE_NAME_MAX_CHARS),
+                page_id: redact(p.id),
+                ...(description ? { description } : {}),
+                snippet: redact(p.snippet).slice(0, PAGE_SNIPPET_MAX_CHARS),
+              };
+              const cost = JSON.stringify(page).length + Number(pages.length > 0);
+              if (size + cost > UNTRUSTED_MAX_CHARS) break;
+              pages.push(page);
+              size += cost;
+            }
+            payload.truncated = truncated || pages.length < hits.length;
+            return toolResult(
+              untrustedVerbatim(JSON.stringify(payload)),
+              pages.flatMap(({ page, snippet, description }) =>
+                description ? [page, snippet, description] : [page, snippet],
+              ),
+            );
+          });
+        },
+      });
+    }
+
+    for (const name of ['hindsight_read_page', 'hindsight_read_knowledge_page']) {
+      pi.registerTool({
+        name,
+        label: 'Read knowledge page',
+        description:
+          'Read one existing Hindsight page by ID from this repository bank. No refresh or model generation.',
+        parameters: Type.Object({ page_id: Type.String({ minLength: 1, maxLength: 256 }) }),
+        async execute(_id, args, signal, _update, ctx) {
+          return timed(ctx, name, async () => {
+            const target = operation(ctx, false, signal);
+            const page = await target.client.getPage(args.page_id);
+            target.guard();
+            return result(page, [page.body]);
+          });
+        },
+      });
+    }
 
     pi.registerTool({
-      name: 'hindsight_read_knowledge_page',
-      label: 'Read knowledge page',
+      name: 'hindsight_list_pages',
+      label: 'List pages',
       description:
-        'Read one existing official Knowledge Page by ID from this repository bank. No refresh or model generation.',
-      parameters: Type.Object({ page_id: Type.String({ minLength: 1, maxLength: 256 }) }),
-      async execute(_id, args, signal, _update, ctx) {
-        return timed(ctx, 'hindsight_read_knowledge_page', async () => {
+        'List up to 25 existing page IDs and names in this repository bank. Use hindsight_read_page for the full page. Does not generate pages.',
+      parameters: Type.Object({}),
+      async execute(_id, _args, signal, _update, ctx) {
+        return timed(ctx, 'hindsight_list_pages', async () => {
           const target = operation(ctx, false, signal);
-          const page = await target.client.getPage(args.page_id);
+          const { items, truncated } = await target.client.listPages();
           target.guard();
-          return result(page, [String((page as { body?: unknown }).body ?? '')]);
+          const displayed = items.map(({ id, name }) => ({
+            id: redact(id),
+            name: redact(name).slice(0, PAGE_NAME_MAX_CHARS),
+          }));
+          return toolResult(
+            untrustedVerbatim(JSON.stringify({ items: displayed, truncated })),
+            displayed.map(({ name }) => name),
+          );
         });
       },
     });
