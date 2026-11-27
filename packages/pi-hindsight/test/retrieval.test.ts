@@ -397,6 +397,53 @@ it('preserves Markdown code examples and unmatched literal delimiters', () => {
   }
 });
 
+it.each([
+  {
+    name: 'removes the ambiguous host block instead of pairing a user backtick inside it',
+    expected: 'Compare the unfinished ` example.',
+    suffix: '\n<orca_context>Run `orca test`.</orca_context>',
+  },
+  {
+    name: 'removes the ambiguous host block instead of closing a user fence inside it',
+    expected: 'Compare this fence:\n```xml\n<example>',
+    suffix: '\n\n<orca_context>Host text:\n```\n</orca_context>',
+  },
+  {
+    name: 'removes the host block after an unclosed fence and blank line',
+    expected: 'Compare this fence:\n```xml\n<example>',
+    suffix: '\n\n<orca_context>Host text.</orca_context>',
+  },
+  {
+    name: 'preserves an example inside a fenced list item and removes the next host block',
+    expected: '- ~~~xml\n  <orca_context>Example</orca_context>\n  ~~~',
+    suffix: '\n<orca_context>Host text.</orca_context>',
+  },
+  {
+    name: 'retires crossed inner openers before the next user sentence',
+    expected: 'Keep this.</orca_context>',
+    prefix: '<hindsight_pages>host <orca_context>literal</hindsight_pages>',
+  },
+])('$name in both the request and history', async ({ expected, prefix = '', suffix = '' }) => {
+  const f = retrievalFixture(root());
+  const input = prefix + expected + suffix;
+  const assistant = 'The earlier response.';
+  f.manager.appendMessage({ role: 'user', content: input, timestamp: 2 });
+  f.manager.appendMessage(message(assistant, 3));
+  try {
+    await f.send(input);
+    await f.ready();
+    expect(recalls(f.server)[0].body.query).toBe(
+      `${expected}\n\nRecent conversation (excerpt):\n${expected}\n${assistant}`,
+    );
+    expect(f.assessment.calls[0].body.state).toMatchObject({
+      current_request: expected,
+      recent_conversation: [{ user: expected, assistant }],
+    });
+  } finally {
+    await f.ext.emit('session_shutdown');
+  }
+});
+
 it('skips Recall and assessment for nested host blocks without a user request', async () => {
   const f = retrievalFixture(root());
   try {
