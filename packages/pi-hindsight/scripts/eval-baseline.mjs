@@ -3,14 +3,19 @@
  * Default: print the local plan, no config reads or HTTP. Run only after approval:
  *   node scripts/eval-baseline.mjs --run --endpoint http://127.0.0.1:8888
  * Optional auth: HINDSIGHT_EVAL_TOKEN (never read coding-agent.json).
- * Wire contract checked against local API 0.10.1 OpenAPI + installed Python source.
  * No atomic create-if-absent exists: random unguessable IDs + absence/ownership checks
  * protect ordinary collisions, NOT a hostile concurrent writer on the same ID.
  */
 import { randomUUID, createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-const VERSION = '0.10.1';
+const VERSIONS = ['0.10.1', '1.3.0'];
+function runPrefix(label) {
+  if (label === undefined) return 'pi-hindsight-eval';
+  if (typeof label !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(label) || label.length > 32)
+    fail('invalid-run-label');
+  return `eval-${label}`;
+}
 // Sized for the measured local service: every model call is serialized (LLM_MAX_CONCURRENT=1) and one
 // Reflect takes tens of seconds to minutes, so shorter bounds only measure timeouts.
 const DEFAULTS = {
@@ -174,7 +179,10 @@ export function parseArgs(args) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--run' || args[i] === '--apply') options.run = true;
     else if (args[i] === '--help') options.help = true;
-    else if (args[i] === '--endpoint' && options.endpoint === undefined)
+    else if (args[i] === '--run-label' && options.runLabel === undefined) {
+      options.runLabel = args[++i] ?? '';
+      runPrefix(options.runLabel);
+    } else if (args[i] === '--endpoint' && options.endpoint === undefined)
       options.endpoint = args[++i];
     else fail('invalid-arguments');
   }
@@ -207,7 +215,8 @@ export function plan() {
     mode: 'dry-run',
     network: false,
     baseline: 'gate-off: every case calls Reflect directly; no Jev, no raw Recall tool',
-    usage: 'node scripts/eval-baseline.mjs --run --endpoint http://127.0.0.1:8888',
+    usage:
+      'node scripts/eval-baseline.mjs --run --endpoint http://127.0.0.1:8888 [--run-label LABEL]',
     warning:
       'Loopback service can send synthetic text to remote models and incur costs. Only fresh disposable banks are used.',
     bounds: DEFAULTS,
@@ -223,7 +232,7 @@ export function plan() {
     privacy:
       'Reports allowlist metadata and fixed synthetic labels only; no raw answer, fact, page, trace, error body, endpoint, or credential.',
     limits: [
-      'API pinned to 0.10.1: bank existence via GET /config (404) and ownership via the ID-filtered bank list name; /profile was removed (410).',
+      'API allowlist: 0.10.1 and 1.3.0; bank existence via GET /config (404) and ownership via the ID-filtered bank list name; /profile was removed (410).',
       'A single synthetic full-refresh page covers all fact types; this is not the official taxonomy/default observation-only page setup.',
       'No atomic bank-create API. UUID IDs, missing-bank probes and ownership checks are not a lock against hostile concurrent writes.',
       'Source replay deliberately reprocesses unchanged obsolete synthetic documents after curation.',
@@ -245,11 +254,12 @@ export async function runBaseline(options = {}, deps = {}) {
   const runId = makeId();
   if (!uuid(runId)) fail('invalid-run-id');
   const marker = `pi-hindsight-eval-owner-${makeId()}`;
-  const banks = { a: `pi-hindsight-eval-${runId}-a`, b: `pi-hindsight-eval-${runId}-b` };
+  const prefix = runPrefix(options.runLabel);
+  const banks = { a: `${prefix}-${runId}-a`, b: `${prefix}-${runId}-b` };
   const report = {
     mode: 'run',
     baseline: 'gate-off-reflect',
-    api: VERSION,
+    api: null,
     banks,
     status: 'incomplete',
     fixtures: FIXTURES,
@@ -332,6 +342,7 @@ export async function runBaseline(options = {}, deps = {}) {
             body: body === undefined ? undefined : JSON.stringify(body),
           });
           if (controller.signal.aborted) fail('request-deadline');
+          row.httpStatus = response.status;
           if (response.status === 404 && missing) {
             await response.body?.cancel();
             return undefined;
@@ -635,7 +646,8 @@ export async function runBaseline(options = {}, deps = {}) {
   }
   try {
     const version = await request('GET', null, '/version', undefined, false, 'version');
-    if (version.api_version !== VERSION) fail('unsupported-api-version');
+    if (!VERSIONS.includes(version.api_version)) fail('unsupported-api-version');
+    report.api = version.api_version;
     // Check both before any creation. No bank listing or existing-bank memory reads.
     for (const bank of ['a', 'b'])
       if ((await presence(bank, 'absence-check')).exists) fail('bank-collision');
