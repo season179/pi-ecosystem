@@ -10,6 +10,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import type { RecalledMemory } from './upstream/client.js';
 import { hash, stripMemory, textOf } from './safety.js';
+import { stripRetrievalWrappers } from './retrieval-text.js';
 import { diagnosticError, type Row } from './telemetry.js';
 
 export type Trace = (row: Row) => void;
@@ -113,14 +114,7 @@ export function excerpt(text: string, max: number): string {
   if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
   return head + marker;
 }
-function retrievalText(text: string): string {
-  return stripMemory(
-    text.replace(
-      /<(hindsight_pages|hindsight_page_refresh|orca_context)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi,
-      '',
-    ),
-  ).trim();
-}
+const retrievalText = (text: string) => stripMemory(stripRetrievalWrappers(text)).trim();
 
 export const automaticQuery = (prompt: string) => excerpt(retrievalText(prompt), 4_000);
 

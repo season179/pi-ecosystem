@@ -1,0 +1,16 @@
+{
+  "document": "{\"role\":\"system\",\"content\":\"REF-ID: conversation:legacy-tags-1\",\"timestamp\":\"2026-11-26T01:00:00.000Z\"}\n{\"role\":\"user\",\"content\":\"Keep only the staging timeout.\\n<hindsight_pages>Old page roster</hindsight_pages>\\n<hindsight_page_refresh>Old refresh reminder</hindsight_page_refresh>\\n<orca_context>Old Orca context</orca_context>\",\"timestamp\":\"2026-11-26T01:00:00.000Z\",\"source_entry_id\":\"pre-user\",\"source_session_id\":\"legacy-tags-1\"}\n{\"role\":\"assistant\",\"content\":\"The timeout applies only to staging.\",\"timestamp\":\"2026-11-26T01:00:00.000Z\",\"source_entry_id\":\"pre-assistant\",\"source_session_id\":\"legacy-tags-1\"}",
+  "checkpoint": {
+    "version": 1,
+    "sessionId": "legacy-tags-1",
+    "endpoint": "http://hindsight.invalid",
+    "bank": "coding-agent::test:project",
+    "cursor": {
+      "turns": 2,
+      "fingerprint": "59ee8fb871828f352fab2843a7e1361090c2347f",
+      "bank": "coding-agent::test:project",
+      "appendSupported": true
+    },
+    "operationId": "936b3ef6-a392-532b-b99f-e426ff51fb9c"
+  }
+}
