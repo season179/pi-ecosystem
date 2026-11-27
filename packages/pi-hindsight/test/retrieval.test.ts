@@ -351,6 +351,53 @@ it('both Recall queries prioritize the newest exchange without reordering assess
   await f.ext.emit('agent_settled');
 });
 
+it('removes Pi and Orca wrappers only from retrieval inputs, before applying budgets', async () => {
+  const f = retrievalFixture(root(), [0.9], { mode: 'read-write' });
+  const pages = `<hindsight_pages>${'page roster text '.repeat(300)}</hindsight_pages>`;
+  const refresh = '<hindsight_page_refresh>internal refresh reminder</hindsight_page_refresh>';
+  const orca = '<orca_context>internal Orca context</orca_context>';
+  const previousUser = `${pages}\nWhich timeout did we choose?`;
+  const previousAssistant = `${refresh}\nOnly staging uses 30 seconds. ${orca}`;
+  f.manager.appendMessage({ role: 'user', content: previousUser, timestamp: 2 });
+  f.manager.appendMessage(message(previousAssistant, 3));
+  const documentId = `conversation:${f.manager.getSessionId()}`;
+  await f.ext.emit('agent_settled');
+  const prefix = f.server.documents.get(documentId)!;
+  expect(
+    prefix
+      .split('\n')
+      .slice(1)
+      .map((line) => JSON.parse(line).content),
+  ).toEqual([previousUser, previousAssistant]);
+
+  try {
+    const request = 'Check the <orca_context-note>literal</orca_context-note> timeout.';
+    await f.send(`${pages}\n${orca}\n${request}\n${refresh}`);
+    await f.ready();
+    expect(recalls(f.server)[0].body.query).toBe(
+      `${request}\n\nRecent conversation (excerpt):\nWhich timeout did we choose?\nOnly staging uses 30 seconds.`,
+    );
+    expect(f.assessment.calls[0].body.state).toMatchObject({
+      current_request: request,
+      recent_conversation: [
+        { user: 'Which timeout did we choose?', assistant: 'Only staging uses 30 seconds.' },
+      ],
+    });
+
+    await f.send(`${pages}\n${orca}\n${refresh}`);
+    expect(f.ext.memoryStatus).toContain('no text to assess');
+    expect(recalls(f.server)).toHaveLength(1);
+    expect(f.assessment.calls).toHaveLength(1);
+
+    f.manager.appendMessage(message('The staging timeout still needs review.'));
+    await f.ext.emit('agent_settled');
+    expect(f.server.retains).toHaveLength(2);
+    expect(f.server.documents.get(documentId)?.startsWith(`${prefix}\n`)).toBe(true);
+  } finally {
+    await f.ext.emit('session_shutdown');
+  }
+});
+
 it('Recall uses token rather than byte capacity, including history labels and truncation markers', () => {
   const request = 'Background retrieval keeps the first model request nonblocking. '.repeat(20);
   expect(Buffer.byteLength(request)).toBeGreaterThan(480);

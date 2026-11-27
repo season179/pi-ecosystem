@@ -113,7 +113,16 @@ export function excerpt(text: string, max: number): string {
   if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
   return head + marker;
 }
-export const automaticQuery = (prompt: string) => excerpt(stripMemory(prompt).trim(), 4_000);
+function retrievalText(text: string): string {
+  return stripMemory(
+    text.replace(
+      /<(hindsight_pages|hindsight_page_refresh|orca_context)(?:\s[^>]*)?>[\s\S]*?<\/\1>/gi,
+      '',
+    ),
+  ).trim();
+}
+
+export const automaticQuery = (prompt: string) => excerpt(retrievalText(prompt), 4_000);
 
 let tokenizer: Tiktoken | undefined;
 const recallTokenizer = () =>
@@ -167,13 +176,13 @@ export function assessmentContext(
       if (m.role === 'user') {
         flush();
         current = {
-          user: excerpt(stripMemory(textOf(m.content)).trim(), MESSAGE_CHARS),
+          user: excerpt(retrievalText(textOf(m.content)), MESSAGE_CHARS),
           assistant: [],
           ids: [entry.sourceEntry.id],
           complete: false,
         };
       } else if (m.role === 'assistant' && current) {
-        const text = stripMemory(textOf(m.content)).trim();
+        const text = retrievalText(textOf(m.content));
         if (text) current.assistant.push(text);
         current.ids.push(entry.sourceEntry.id);
         current.complete = m.stopReason === 'stop' || m.stopReason === 'length';
