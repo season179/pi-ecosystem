@@ -63,7 +63,7 @@ export class Server {
     await this.before?.(call);
     const path = decodeURIComponent(call.url.pathname);
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
-    if (path === '/version') return json({ api_version: this.version });
+    if (path === '/v1/version') return json({ api_version: this.version });
     if (call.method === 'GET' && path.endsWith('/config')) return json(this.bankConfig);
     if (call.method === 'GET' && path.includes('/documents/')) {
       const content = this.documents.get(path.split('/documents/')[1]);
