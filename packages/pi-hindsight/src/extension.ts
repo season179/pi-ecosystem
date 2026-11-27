@@ -413,44 +413,48 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
       },
     });
 
-    pi.registerTool({
-      name: 'hindsight_search_knowledge_pages',
-      label: 'Search knowledge pages',
-      description:
-        'Search existing official Hindsight Knowledge Pages in this repository bank. Does not seed or generate pages.',
-      parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 64000 }) }),
-      async execute(_id, args, signal, _update, ctx) {
-        return timed(ctx, 'hindsight_search_knowledge_pages', async () => {
-          const target = operation(ctx, false, signal);
-          const pages = await target.client.searchKnowledgePages(
-            inputText(args.query),
-            Math.min(50, Math.max(1, target.cfg.pageSearchLimit)),
-          );
-          target.guard();
-          const hits = pages as Array<{ id: string; name: string; snippet: string }>;
-          return result(
-            { pages: hits.map((p) => ({ page: p.name, page_id: p.id, snippet: p.snippet })) },
-            hits.map((p) => p.snippet),
-          );
-        });
-      },
-    });
+    for (const name of ['hindsight_search_pages', 'hindsight_search_knowledge_pages']) {
+      pi.registerTool({
+        name,
+        label: 'Search knowledge pages',
+        description:
+          'Search existing Hindsight pages in this repository bank. Does not seed or generate pages.',
+        parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 64000 }) }),
+        async execute(_id, args, signal, _update, ctx) {
+          return timed(ctx, name, async () => {
+            const target = operation(ctx, false, signal);
+            const pages = await target.client.searchKnowledgePages(
+              inputText(args.query),
+              Math.min(50, Math.max(1, target.cfg.pageSearchLimit)),
+            );
+            target.guard();
+            const hits = pages as Array<{ id: string; name: string; snippet: string }>;
+            return result(
+              { pages: hits.map((p) => ({ page: p.name, page_id: p.id, snippet: p.snippet })) },
+              hits.map((p) => p.snippet),
+            );
+          });
+        },
+      });
+    }
 
-    pi.registerTool({
-      name: 'hindsight_read_knowledge_page',
-      label: 'Read knowledge page',
-      description:
-        'Read one existing official Knowledge Page by ID from this repository bank. No refresh or model generation.',
-      parameters: Type.Object({ page_id: Type.String({ minLength: 1, maxLength: 256 }) }),
-      async execute(_id, args, signal, _update, ctx) {
-        return timed(ctx, 'hindsight_read_knowledge_page', async () => {
-          const target = operation(ctx, false, signal);
-          const page = await target.client.getPage(args.page_id);
-          target.guard();
-          return result(page, [String((page as { body?: unknown }).body ?? '')]);
-        });
-      },
-    });
+    for (const name of ['hindsight_read_page', 'hindsight_read_knowledge_page']) {
+      pi.registerTool({
+        name,
+        label: 'Read knowledge page',
+        description:
+          'Read one existing Hindsight page by ID from this repository bank. No refresh or model generation.',
+        parameters: Type.Object({ page_id: Type.String({ minLength: 1, maxLength: 256 }) }),
+        async execute(_id, args, signal, _update, ctx) {
+          return timed(ctx, name, async () => {
+            const target = operation(ctx, false, signal);
+            const page = await target.client.getPage(args.page_id);
+            target.guard();
+            return result(page, [String((page as { body?: unknown }).body ?? '')]);
+          });
+        },
+      });
+    }
 
     pi.registerTool({
       name: 'hindsight_retain',

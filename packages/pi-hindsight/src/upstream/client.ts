@@ -53,12 +53,23 @@ export interface ClientOptions {
 export const RECALL_DEFAULTS = { types: ['world', 'experience', 'observation'], budget: 'low', max_tokens: 2000 };
 const CURATION_PAGE = 200; // keeps each list response well under the 1 MiB body limit
 const CURATION_MAX_FACTS = 5000;
+
+function isRouteNotFound(text: string): boolean {
+  try {
+    const body: unknown = JSON.parse(text);
+    return body !== null && typeof body === 'object' && Object.keys(body).length === 1 &&
+      'detail' in body && body.detail === 'Not Found';
+  } catch {
+    return false;
+  }
+}
+
 export class HindsightClient {
   constructor(readonly options: ClientOptions) {}
   bankUrl(suffix = ''): string {
     return `${this.options.apiUrl.replace(/\/$/, '')}/v1/default/banks/${encodeURIComponent(this.options.bank)}${suffix}`;
   }
-  async request(method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown, allowMissing = false): Promise<any> {
+  async request(method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown, allowMissing: boolean | 'route' = false): Promise<any> {
     const { signal, guard } = this.options;
     guard(); signal.throwIfAborted();
     // Also bound fetch implementations that fail to honor AbortSignal.
@@ -73,8 +84,9 @@ export class HindsightClient {
             body: body === undefined ? undefined : JSON.stringify(body),
           });
           guard(); signal.throwIfAborted();
-          if (response.status === 404 && allowMissing) { await response.body?.cancel(); resolve(undefined); return; }
-          if (!response.ok) { await response.body?.cancel(); throw new Error(`Hindsight HTTP ${response.status}; no automatic retry`); }
+          const routeProbe = response.status === 404 && allowMissing === 'route';
+          if (response.status === 404 && allowMissing === true) { await response.body?.cancel(); resolve(undefined); return; }
+          if (!response.ok && !routeProbe) { await response.body?.cancel(); throw new Error(`Hindsight HTTP ${response.status}; no automatic retry`); }
           const reader = response.body?.getReader();
           const chunks: Uint8Array[] = []; let bytes = 0;
           if (reader) try {
@@ -87,7 +99,12 @@ export class HindsightClient {
             }
           } finally { reader.releaseLock(); }
           const text = Buffer.concat(chunks).toString('utf8');
-          resolve(text ? JSON.parse(text) : {});
+          if (routeProbe) {
+            if (!isRouteNotFound(text)) throw new Error('Hindsight HTTP 404; no automatic retry');
+            resolve(undefined);
+          } else {
+            resolve(text ? JSON.parse(text) : {});
+          }
         } catch (error) {
           // Never expose fetch URLs, tokens, server bodies or parser excerpts.
           reject(error instanceof Error && error.message.startsWith('Hindsight ') ? error : new Error('Hindsight request failed; write outcome may be unknown'));
@@ -144,14 +161,19 @@ export class HindsightClient {
     if (typeof value?.text !== 'string') throw new Error('Hindsight invalid Reflect response');
     return value.text.trim();
   }
+  private async getWithLegacyRoute(canonical: string, legacy: string): Promise<any> {
+    const value = await this.request('GET', canonical, undefined, 'route');
+    return value === undefined ? this.request('GET', legacy) : value;
+  }
   async searchKnowledgePages(query: string, limit: number): Promise<unknown> {
-    // Missing API is an error, not a fabricated empty result or automatic generation.
-    const value = await this.request('GET', this.bankUrl(`/knowledge-base/search?q=${encodeURIComponent(query)}&limit=${limit}`));
+    const suffix = `/search?q=${encodeURIComponent(query)}&limit=${limit}`;
+    const value = await this.getWithLegacyRoute(this.bankUrl(`/pages${suffix}`), this.bankUrl(`/knowledge-base${suffix}`));
     if (!Array.isArray(value?.results)) throw new Error('Hindsight invalid knowledge-page search response');
     return value.results.map((x: any) => ({ id: x.id, name: x.name, snippet: x.snippet ?? '', score: x.score ?? 0 }));
   }
   async getPage(id: string): Promise<unknown> {
-    return shapePage(await this.request('GET', this.bankUrl(`/knowledge-base/pages/${encodeURIComponent(id)}`)));
+    const suffix = `/${encodeURIComponent(id)}`;
+    return shapePage(await this.getWithLegacyRoute(this.bankUrl(`/pages${suffix}`), this.bankUrl(`/knowledge-base/pages${suffix}`)));
   }
   /** Fact detail (0.10.1): the kind is `type`, unlike list items' `fact_type`. */
   fact(id: string): Promise<any> {

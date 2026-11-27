@@ -118,7 +118,7 @@ export class Server {
       return json({ items: [{ id: 'kp-one' }], total: 1 });
     if (call.method === 'POST' && path.endsWith('/refresh'))
       return json({ operation_id: 'refresh-op', status: 'pending' });
-    if (path.endsWith('/knowledge-base/search'))
+    if (path.endsWith('/pages/search'))
       return json({
         results: [
           {
@@ -129,7 +129,7 @@ export class Server {
           },
         ],
       });
-    if (path.endsWith('/knowledge-base/pages/kp-one'))
+    if (path.endsWith('/pages/kp-one'))
       return json({
         id: 'kp-one',
         name: 'Decisions',

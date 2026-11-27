@@ -37,7 +37,9 @@ describe('modes, privacy and identified tools', () => {
     expect(server.calls).toHaveLength(0);
     expect([...off.tools.keys()]).toEqual([
       'hindsight_reflect',
+      'hindsight_search_pages',
       'hindsight_search_knowledge_pages',
+      'hindsight_read_page',
       'hindsight_read_knowledge_page',
       'hindsight_retain',
       'hindsight_manage_fact',
