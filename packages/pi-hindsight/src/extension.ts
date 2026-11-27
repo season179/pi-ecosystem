@@ -73,6 +73,9 @@ interface Destination {
 type Scope = 'project' | 'global';
 
 const PAGE_REFRESH_MAX = 10;
+const PAGE_DESCRIPTION_MAX_CHARS = 512;
+const PAGE_SEARCH_SNIPPET_NOTE =
+  'Results are ranked pages. Each snippet is the opening of its page, not the passage that matched. Results are not filtered by relevance.';
 
 export interface ExtensionOptions {
   /** Test seams only; production uses official config and Pi CLI flags. */
@@ -417,21 +420,30 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
       pi.registerTool({
         name,
         label: 'Search knowledge pages',
-        description:
-          'Search existing Hindsight pages in this repository bank. Does not seed or generate pages.',
+        description: `Search existing Hindsight pages in this repository bank. ${PAGE_SEARCH_SNIPPET_NOTE} Use hindsight_read_page for the full page.`,
         parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 64000 }) }),
         async execute(_id, args, signal, _update, ctx) {
           return timed(ctx, name, async () => {
             const target = operation(ctx, false, signal);
-            const pages = await target.client.searchKnowledgePages(
+            const hits = await target.client.searchKnowledgePages(
               inputText(args.query),
               Math.min(50, Math.max(1, target.cfg.pageSearchLimit)),
             );
             target.guard();
-            const hits = pages as Array<{ id: string; name: string; snippet: string }>;
+            const pages = hits.map((p) => {
+              const description = redact(p.sourceQuery ?? '')
+                .trim()
+                .slice(0, PAGE_DESCRIPTION_MAX_CHARS);
+              return {
+                page: p.name,
+                page_id: p.id,
+                ...(description ? { description } : {}),
+                snippet: p.snippet,
+              };
+            });
             return result(
-              { pages: hits.map((p) => ({ page: p.name, page_id: p.id, snippet: p.snippet })) },
-              hits.map((p) => p.snippet),
+              { snippet_note: PAGE_SEARCH_SNIPPET_NOTE, pages },
+              pages.flatMap((p) => (p.description ? [p.snippet, p.description] : [p.snippet])),
             );
           });
         },

@@ -165,11 +165,16 @@ export class HindsightClient {
     const value = await this.request('GET', canonical, undefined, 'route');
     return value === undefined ? this.request('GET', legacy) : value;
   }
-  async searchKnowledgePages(query: string, limit: number): Promise<unknown> {
+  async searchKnowledgePages(query: string, limit: number): Promise<Array<{
+    id: string; name: string; snippet: string; score: number; sourceQuery?: string;
+  }>> {
     const suffix = `/search?q=${encodeURIComponent(query)}&limit=${limit}`;
     const value = await this.getWithLegacyRoute(this.bankUrl(`/pages${suffix}`), this.bankUrl(`/knowledge-base${suffix}`));
     if (!Array.isArray(value?.results)) throw new Error('Hindsight invalid knowledge-page search response');
-    return value.results.map((x: any) => ({ id: x.id, name: x.name, snippet: x.snippet ?? '', score: x.score ?? 0 }));
+    return value.results.slice(0, limit).map((x: any) => ({
+      id: x.id, name: x.name, snippet: x.snippet ?? '', score: x.score ?? 0,
+      ...(typeof x.source_query === 'string' ? { sourceQuery: x.source_query } : {}),
+    }));
   }
   async getPage(id: string): Promise<unknown> {
     const suffix = `/${encodeURIComponent(id)}`;

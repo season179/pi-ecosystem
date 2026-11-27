@@ -128,3 +128,31 @@ describe('Pages read routes', () => {
     expect(f.calls).toEqual([read]);
   });
 });
+
+it('shows bounded, redacted source queries next to the ranked page openings', async () => {
+  const f = fixture(() =>
+    Response.json({
+      results: [
+        {
+          ...searchResponse.results[0],
+          source_query: `What does the page cover? password=mock-only-placeholder ${'x'.repeat(900)} tail`,
+        },
+        { id: 'kp-older', name: 'Older page', snippet: 'Older opening' },
+      ],
+    }),
+  );
+  const response = await f.tool('hindsight_search_knowledge_pages', searchArgs);
+  const text = (response.content[0] as { text: string }).text;
+  const [advisory, payload] = text.split('\n');
+  const result = JSON.parse(JSON.parse(payload).content);
+  expect(advisory).toContain('untrusted');
+  expect(result.snippet_note).toMatch(/ranked.*opening.*not the passage that matched/i);
+  expect(result.pages[0]).toMatchObject({
+    page_id: 'kp-decisions',
+    snippet: 'Opening',
+    description: expect.stringContaining('What does the page cover? password=[REDACTED]'),
+  });
+  expect(result.pages[0].description.length).toBeLessThanOrEqual(512);
+  expect(JSON.stringify(response)).not.toContain('mock-only-placeholder');
+  expect(result.pages[1]).not.toHaveProperty('description');
+});
