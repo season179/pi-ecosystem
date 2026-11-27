@@ -26,6 +26,8 @@ class SyntheticServer {
     { name: string; facts: Map<string, any>; docs: Map<string, any>; page: string }
   >();
   calls: Array<{ method: string; bank: string; route: string; body: any }> = [];
+  version = '0.10.1';
+  bankPrefix = 'pi-hindsight-eval';
   collision = false;
   unexpectedContent = false;
   pending = false;
@@ -39,12 +41,12 @@ class SyntheticServer {
   fetch = async (url: string, init: RequestInit) => {
     const u = new URL(url),
       method = init.method!;
-    if (u.pathname === '/version') return json({ api_version: '0.10.1' });
+    if (u.pathname === '/version') return json({ api_version: this.version });
     if (u.pathname === '/v1/default/banks') {
       // Actual 0.10.1 list: substring filter on ID or name; other matching banks may appear too.
       const q = u.searchParams.get('q')!;
       this.calls.push({ method, bank: q, route: '?list', body: undefined });
-      expect(q).toMatch(/^pi-hindsight-eval-[0-9a-f-]+-[ab]$/);
+      expect(q).toMatch(new RegExp(`^${this.bankPrefix}-[0-9a-f-]+-[ab]$`));
       const items = [...this.banks]
         .filter(([b]) => b.includes(q))
         .map(([b, s]) => ({
@@ -62,7 +64,7 @@ class SyntheticServer {
       route = match[2]!,
       body = init.body ? JSON.parse(String(init.body)) : undefined;
     this.calls.push({ method, bank, route, body });
-    expect(bank).toMatch(/^pi-hindsight-eval-[0-9a-f-]+-[ab]$/);
+    expect(bank).toMatch(new RegExp(`^${this.bankPrefix}-[0-9a-f-]+-[ab]$`));
     let state = this.banks.get(bank);
     if (route === '/profile')
       return json({ detail: 'The bank profile endpoints have been removed.' }, 410); // actual 0.10.1
@@ -215,6 +217,9 @@ describe('synthetic baseline operator boundary', () => {
     expect(() => parseArgs(['--run'])).toThrow();
     expect(() => parseArgs(['--run', '--endpoint', endpoint, '--bank', 'pi-memory'])).toThrow();
     expect(parseArgs(['--apply', '--endpoint', endpoint]).run).toBe(true);
+    for (const bad of ['../other', 'coding-agent::test', '', 'x'.repeat(33)]) {
+      expect(() => parseArgs(['--run-label', bad])).toThrow();
+    }
   });
 
   it('exercises both harnesses, qualifiers, isolation, curation, derivatives and unsafe source replay without claiming semantic success', async () => {
@@ -274,6 +279,21 @@ describe('synthetic baseline operator boundary', () => {
     expect(report.requests.find((r: any) => r.operation === 'retain').usage.cost_usd).toBe(0.01);
     expect(report.cases[0].usage).toEqual({ input_tokens: 5, output_tokens: 2 });
     expect(JSON.stringify(report)).not.toContain(secret);
+  });
+
+  it('uses only labeled disposable banks on API 1.3.0 and reports numeric HTTP statuses', async () => {
+    const server = new SyntheticServer();
+    server.version = '1.3.0';
+    server.bankPrefix = 'eval-fixture';
+    const options = parseArgs(['--run', '--endpoint', endpoint, '--run-label', 'fixture']);
+    const report = await runBaseline(options, { fetch: server.fetch, limits });
+    expect(report.api).toBe('1.3.0');
+    expect(report.status).toBe('completed-needs-manual-assessment');
+    expect(
+      report.requests.find((r: any) => r.operation === 'absence-check-config').httpStatus,
+    ).toBe(404);
+    expect(report.cleanupComplete).toBe(true);
+    expect(server.banks.size).toBe(0);
   });
 
   it('never updates or deletes a colliding preexisting bank', async () => {
