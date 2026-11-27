@@ -106,14 +106,16 @@ export class HindsightClient {
     const root = this.options.apiUrl.replace(/\/$/, '');
     let value = await this.request('GET', `${root}/v1/version`, undefined, 'route');
     if (value === undefined) value = await this.request('GET', `${root}/version`);
-    const match = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(value?.api_version ?? '');
+    const version = value?.api_version;
+    if (typeof version !== 'string') return false;
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(version);
     if (!match) return false;
     const [, major, minor, patch] = match.map(Number);
     return major > 0 || minor > 8 || (minor === 8 && patch >= 6);
   }
   async requireDocumentTextStorage(): Promise<void> {
     const value = await this.request('GET', this.bankUrl('/config')).catch(() => undefined);
-    if (value?.config?.store_document_text !== true)
+    if (value?.bank_id !== this.options.bank || value?.config?.store_document_text !== true)
       throw new Error('Hindsight bank document text storage is disabled or unverified; append blocked');
   }
   async retain(content: string, context: string, documentId: string, tags: string[], strategy: string, opts: RetainOptions): Promise<string> {

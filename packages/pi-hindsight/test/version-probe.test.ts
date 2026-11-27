@@ -44,6 +44,13 @@ describe('server version probe', () => {
     expect(calls).toEqual([versioned, legacy]);
   });
 
+  it('rejects an array version without a legacy probe', async () => {
+    const { client, calls } = probe(() => Response.json({ api_version: ['1.3.0'] }));
+
+    await expect(client.supportsIdempotentRetain()).resolves.toBe(false);
+    expect(calls).toEqual([versioned]);
+  });
+
   it.each([
     ['an opaque 404', () => new Response('<h1>Not Found</h1>', { status: 404 })],
     ['an auth error', () => new Response(null, { status: 401 })],

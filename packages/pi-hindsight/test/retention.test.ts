@@ -23,7 +23,7 @@ import {
   Server,
   BANK,
 } from './helpers.js';
-import { CURSOR_TYPE } from '../src/retention.js';
+import { CURSOR_TYPE, type Checkpoint } from '../src/retention.js';
 import { record, TELEMETRY_BYTES, TELEMETRY_FILE } from '../src/telemetry.js';
 const roots: string[] = [];
 const root = () => {
@@ -82,14 +82,17 @@ describe('persisted conversation evidence', () => {
   });
 
   it.each([
-    ['disabled', false],
-    ['missing', undefined],
-    ['not a boolean', 'true'],
-  ])('blocks a first append when bank document text storage is %s', async (_case, setting) => {
+    ['storage is disabled', false, BANK],
+    ['storage is missing', undefined, BANK],
+    ['storage is not a boolean', 'true', BANK],
+    ['the bank ID differs from the target', true, 'other-bank'],
+    ['the bank ID is missing', true, undefined],
+  ])('blocks a first append when %s', async (_case, setting, bankId) => {
     const r = root(),
       server = new Server(),
       manager = persisted(r);
     server.bankConfig = {
+      bank_id: bankId,
       config: { store_document_text: setting },
       overrides: { store_document_text: true },
     };
@@ -113,10 +116,34 @@ describe('persisted conversation evidence', () => {
         .some((entry) => entry.type === 'custom' && entry.customType === CURSOR_TYPE),
     ).toBe(false);
 
-    server.bankConfig = { config: { store_document_text: true } };
+    server.bankConfig = { bank_id: BANK, config: { store_document_text: true } };
     await ext.emit('agent_settled');
     expect(server.retains).toHaveLength(1);
     expect(server.retains[0].body.items[0].update_mode).toBe('append');
+  });
+
+  it('blocks a later append when the bank disables document text storage', async () => {
+    const r = root(),
+      server = new Server(),
+      manager = persisted(r);
+    const ext = extensionFixture(manager, server, { configPath: config(r) });
+    exchange(manager, 'first evidence');
+    await ext.emit('agent_settled');
+    expect(server.retains).toHaveLength(1);
+    const firstOperationId = server.retains[0].body.operation_id;
+
+    server.bankConfig = { bank_id: BANK, config: { store_document_text: false } };
+    exchange(manager, 'later evidence');
+    await ext.emit('agent_settled');
+
+    expect(server.retains).toHaveLength(1);
+    expect(ext.status).toContain('document text storage');
+    const pendingClaims = manager.getBranch().flatMap((entry) => {
+      if (entry.type !== 'custom' || entry.customType !== CURSOR_TYPE) return [];
+      const { operationId } = entry.data as Checkpoint;
+      return operationId ? [operationId] : [];
+    });
+    expect(pendingClaims).toEqual([firstOperationId]);
   });
 
   it('blocks explicit retain when the bank config read fails', async () => {

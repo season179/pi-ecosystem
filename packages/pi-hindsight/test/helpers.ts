@@ -38,7 +38,7 @@ export class Server {
   statsPending = [0];
   statsFailed = 0;
   version = '0.10.1';
-  bankConfig: unknown = { config: { store_document_text: true } };
+  bankConfig: unknown = { bank_id: BANK, config: { store_document_text: true } };
   reflectText = 'Previously retrieved memory says the old timeout was thirty seconds.';
   globalText = 'Global memory: the user prefers concise answers.';
   recallMemories?: RecallFact[];
