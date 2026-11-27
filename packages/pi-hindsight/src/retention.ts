@@ -9,6 +9,10 @@ import type { RetainStamp } from './upstream/retain-stamp.js';
 import { uuidV5 } from './upstream/uuid.js';
 
 export const CURSOR_TYPE = 'pi-hindsight-cursor-v1';
+export const RETAIN_AUTHOR_CONTEXT =
+  'In a transcript, user turns contain messages from the user and assistant turns contain messages from the coding agent. ' +
+  'Do not attribute quoted or host-injected text to the surrounding speaker. The system REF-ID is metadata, not evidence. ' +
+  'An assistant proposal is not a user decision. An assistant report about fixes or test results is an agent claim, not a verified fact.';
 
 export interface Checkpoint {
   version: 1;
@@ -194,7 +198,7 @@ export async function retainHistory(options: {
 
   await client.retain(
     content,
-    'coding agent session',
+    RETAIN_AUTHOR_CONTEXT,
     documentId,
     [...new Set([...stamp.tags, 'source:chat', 'harness:pi'])],
     'conversation',

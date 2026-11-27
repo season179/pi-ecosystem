@@ -70,12 +70,18 @@ describe('persisted conversation evidence', () => {
       expect(firstTurn.source_entry_id).toBeTypeOf('string');
       expect(Number.isFinite(Date.parse(firstTurn.timestamp))).toBe(true);
       expect(server.retains[0].body.items[0]).toMatchObject({
-        context: 'coding agent session',
         strategy: 'conversation',
         observation_scopes: 'shared',
         tags: ['source:chat', 'harness:pi'],
         metadata: { source: 'chat', harness: 'pi', session_id: manager.getSessionId() },
       });
+      for (const { body } of server.retains) {
+        const { context } = body.items[0];
+        expect(context).toMatch(/user turns.*from the user/i);
+        expect(context).toMatch(/assistant turns.*from the coding agent/i);
+        expect(context).toMatch(/assistant proposal.*not a user decision/i);
+        expect(context).toMatch(/test results.*claim, not a verified fact/i);
+      }
     } finally {
       await subject.dispose();
     }

@@ -216,6 +216,11 @@ describe('modes, privacy and identified tools', () => {
     expect(JSON.stringify(first)).toContain('not verified');
     await ext.tool('hindsight_retain', { content });
     expect(server.retains).toHaveLength(1);
+    const item = server.retains[0].body.items[0];
+    expect(item.content).toBe(content);
+    expect(item.context).toMatch(/tool input, not necessarily authored by the user/i);
+    expect(item.context).toMatch(/assistant proposal.*not a user decision/i);
+    expect(item.context).toMatch(/test results.*claim, not a verified fact/i);
     manager.appendMessage({ role: 'user', content, timestamp: Date.now() });
     manager.appendMessage({
       role: 'toolResult',

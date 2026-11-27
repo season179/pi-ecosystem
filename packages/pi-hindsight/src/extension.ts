@@ -20,6 +20,7 @@ import {
   CURSOR_TYPE,
   latestCheckpoint,
   lockSession,
+  RETAIN_AUTHOR_CONTEXT,
   retainHistory,
   type Checkpoint,
 } from './retention.js';
@@ -499,7 +500,7 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
             const s = stamp(ctx, target);
             await target.client.retain(
               content,
-              'explicit user-requested evidence; not automatic conversation capture',
+              `Explicit retain tool input, not necessarily authored by the user. Do not infer user approval from the tool call. ${RETAIN_AUTHOR_CONTEXT}`,
               documentId,
               [...new Set([...s.tags, 'source:chat', 'harness:pi'])],
               'conversation',
