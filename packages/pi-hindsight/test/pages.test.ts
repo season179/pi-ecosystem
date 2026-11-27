@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BANK, config, extensionFixture, persisted, Server } from './helpers.js';
+import { readHistory } from '../src/history.js';
+import { BANK, config, extensionFixture, message, persisted, Server } from './helpers.js';
 
 const bankPath = `/v1/default/banks/${encodeURIComponent(BANK)}`;
 const roots: string[] = [];
@@ -10,7 +11,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(respond: (route: string) => Response | Promise<Response>) {
+function fixture(respond: (route: string) => Response | Promise<Response>, pageSearchLimit = 6) {
   const root = mkdtempSync(join(tmpdir(), 'pi-hindsight-pages-'));
   roots.push(root);
   const calls: string[] = [];
@@ -23,12 +24,13 @@ function fixture(respond: (route: string) => Response | Promise<Response>) {
     expect(init?.body).toBeUndefined();
     return respond(route);
   };
-  const ext = extensionFixture(persisted(root), new Server(), {
-    configPath: config(root, { pageSearchLimit: 6, reflectToolTimeoutMs: 100 }),
+  const manager = persisted(root);
+  const ext = extensionFixture(manager, new Server(), {
+    configPath: config(root, { pageSearchLimit, reflectToolTimeoutMs: 100 }),
     fetch,
     mode: 'read-only',
   });
-  return { ...ext, calls };
+  return { ...ext, calls, manager };
 }
 
 const searchArgs = { query: 'decisions & limits' };
@@ -118,6 +120,45 @@ describe('Pages read routes', () => {
     expect(f.calls).toEqual([route]);
   });
 
+  it.each(['hindsight_read_page', 'hindsight_read_knowledge_page'])(
+    '%s rejects the tree payload as a page without fallback',
+    async (tool) => {
+      const f = fixture((route) =>
+        Response.json(route === '/pages/tree' ? { roots: [] } : readResponse),
+      );
+      await expect(f.tool(tool, { page_id: 'tree' })).rejects.toThrow(
+        /^Hindsight invalid page response$/,
+      );
+      expect(f.calls).toEqual(['/pages/tree']);
+    },
+  );
+
+  it.each([
+    { ...readResponse, id: 'kp-other' },
+    { ...readResponse, name: 42 },
+    { ...readResponse, body: null, markdown: { invalid: true } },
+  ])('rejects a page with an invalid identity, name or content', async (page) => {
+    const f = fixture(() => Response.json(page));
+    await expect(f.tool('hindsight_read_page', readArgs)).rejects.toThrow(
+      /^Hindsight invalid page response$/,
+    );
+    expect(f.calls).toEqual([read]);
+  });
+
+  it('uses the canonical route again after a missing page', async () => {
+    let reads = 0;
+    const f = fixture((route) => {
+      if (route === read && ++reads === 1)
+        return Response.json({ detail: "Page 'kp-decisions' not found" }, { status: 404 });
+      return Response.json({ ...readResponse, body: null, markdown: readResponse.body });
+    });
+    await expect(f.tool('hindsight_read_page', readArgs)).rejects.toThrow('Hindsight HTTP 404');
+    expect(JSON.stringify(await f.tool('hindsight_read_page', readArgs))).toContain(
+      'Full page text',
+    );
+    expect(f.calls).toEqual([read, read]);
+  });
+
   it('does not fall back after a request deadline', async () => {
     const f = fixture((route) =>
       route === read ? new Promise<Response>(() => {}) : Response.json(readResponse),
@@ -157,6 +198,35 @@ it('shows bounded, redacted source queries next to the ranked page openings', as
   expect(result.pages[1]).not.toHaveProperty('description');
 });
 
+it('fits complete ranked hits to the JSON budget and records echoes only for those hits', async () => {
+  const escaped = '"\u0000\u0001\\\n'.repeat(300);
+  const results = Array.from({ length: 50 }, (_, i) => ({
+    id: `kp-result-${i}`,
+    name: `Page ${i}: ${escaped}`,
+    snippet: `Opening ${i}: ${escaped}`,
+    source_query: `Question ${i}: ${escaped}`,
+  }));
+  const f = fixture(() => Response.json({ results }), 50);
+  const response = await f.tool('hindsight_search_pages', searchArgs);
+  const text = (response.content[0] as { text: string }).text;
+  const envelope = JSON.parse(text.split('\n')[1]);
+  const { pages, truncated } = JSON.parse(envelope.content) as {
+    pages: Array<{ page_id: string; page: string; description: string; snippet: string }>;
+    truncated: boolean;
+  };
+  expect(envelope.truncated).toBe(false);
+  expect(truncated).toBe(true);
+  expect(pages.length).toBeGreaterThan(1);
+  expect(pages.length).toBeLessThan(50);
+  expect(pages.map((p) => p.page_id)).toEqual(results.slice(0, pages.length).map((p) => p.id));
+  expect(pages[0].page).toContain('Page 0: "\u0000\u0001\\\n');
+  expect(pages.every((p) => p.page.length <= 128 && p.snippet.length <= 512)).toBe(true);
+  expect(response.details).toEqual({
+    hindsight: { echoTexts: pages.flatMap((p) => [p.page, p.snippet, p.description]) },
+  });
+  expect(f.calls).toEqual([`/pages/search?q=decisions%20%26%20limits&limit=50`]);
+});
+
 it('lists a bounded set of page nodes, not folders or backing models', async () => {
   const page = { kind: 'page', id: 'kp-nested', name: 'Nested page', mental_model_id: 'mm-one' };
   const f = fixture((route) => {
@@ -192,6 +262,41 @@ it('lists a bounded set of page nodes, not folders or backing models', async () 
     JSON.stringify(await f.tool('hindsight_read_page', { page_id: result.items[0].id })),
   ).toContain('Nested content');
   expect(f.calls).toEqual(['/pages/tree', '/pages/kp-nested']);
+});
+
+it('keeps a user title but omits a later assistant echo of a listed name', async () => {
+  const displayed = 'Durable architecture decisions password=[REDACTED]';
+  const userText = `I confirm the title: ${displayed}`;
+  const f = fixture(() =>
+    Response.json({
+      roots: [
+        {
+          kind: 'page',
+          id: 'kp-title',
+          name: 'Durable architecture decisions password=mock-only-placeholder',
+        },
+      ],
+    }),
+  );
+  f.manager.appendMessage({ role: 'user', content: userText, timestamp: 1_800_000_000_000 });
+  const response = await f.tool('hindsight_list_pages', {});
+  const payload = JSON.parse((response.content[0] as { text: string }).text.split('\n')[1]);
+  expect(JSON.parse(payload.content).items[0].name).toBe(displayed);
+  f.manager.appendMessage({
+    role: 'toolResult',
+    toolCallId: 'list-call',
+    toolName: 'hindsight_list_pages',
+    content: [{ type: 'text', text: (response.content[0] as { text: string }).text }],
+    details: JSON.parse(JSON.stringify(response.details)),
+    timestamp: 1_800_000_000_001,
+    isError: false,
+  });
+  f.manager.appendMessage(message(`${displayed} is the page I found.`));
+  const { turns } = readHistory(f.manager);
+  expect(turns).toMatchObject([
+    { role: 'user', content: userText },
+    { role: 'assistant', content: '[memory-derived text omitted] is the page I found.' },
+  ]);
 });
 
 it.each([

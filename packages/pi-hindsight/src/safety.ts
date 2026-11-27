@@ -57,12 +57,13 @@ export function inputText(text: string, max = 64_000): string {
   return redact(stripMemory(text)).trim();
 }
 
-export function untrusted(value: unknown, max = 32_000): string {
+export const UNTRUSTED_MAX_CHARS = 32_000;
+
+export function untrusted(value: unknown, max = UNTRUSTED_MAX_CHARS): string {
   return untrustedVerbatim(redact(typeof value === 'string' ? value : JSON.stringify(value)), max);
 }
 
-/** Automatic retrieval is explicitly authorized to deliver content without redaction. */
-export function untrustedVerbatim(value: string, max = 32_000): string {
+export function untrustedVerbatim(value: string, max = UNTRUSTED_MAX_CHARS): string {
   const text = value;
 
   return (

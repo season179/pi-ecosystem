@@ -31,6 +31,8 @@ import {
   safeError,
   textOf,
   untrusted,
+  untrustedVerbatim,
+  UNTRUSTED_MAX_CHARS,
   type Mode,
 } from './safety.js';
 import {
@@ -74,7 +76,8 @@ type Scope = 'project' | 'global';
 
 const PAGE_REFRESH_MAX = 10;
 const PAGE_DESCRIPTION_MAX_CHARS = 512;
-const PAGE_LIST_NAME_MAX_CHARS = 128;
+const PAGE_NAME_MAX_CHARS = 128;
+const PAGE_SNIPPET_MAX_CHARS = 512;
 const PAGE_SEARCH_SNIPPET_NOTE =
   'Results are ranked pages. Each snippet is the opening of its page, not the passage that matched. Results are not filtered by relevance.';
 
@@ -374,10 +377,13 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
       });
     }
 
-    const result = (value: unknown, echoes: string[] = []) => ({
-      content: [{ type: 'text' as const, text: untrusted(value) }],
-      details: { hindsight: { echoTexts: echoes.map(redact) } },
+    const toolResult = (text: string, echoTexts: string[]) => ({
+      content: [{ type: 'text' as const, text }],
+      details: { hindsight: { echoTexts } },
     });
+
+    const result = (value: unknown, echoes: string[] = []) =>
+      toolResult(untrusted(value), echoes.map(redact));
 
     async function serialized<T>(fn: () => Promise<T>): Promise<T> {
       if (busy)
@@ -426,25 +432,40 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
         async execute(_id, args, signal, _update, ctx) {
           return timed(ctx, name, async () => {
             const target = operation(ctx, false, signal);
-            const hits = await target.client.searchKnowledgePages(
+            const { hits, truncated } = await target.client.searchKnowledgePages(
               inputText(args.query),
               Math.min(50, Math.max(1, target.cfg.pageSearchLimit)),
             );
             target.guard();
-            const pages = hits.map((p) => {
+            const pages: Array<{
+              page: string;
+              page_id: string;
+              description?: string;
+              snippet: string;
+            }> = [];
+            const payload = { snippet_note: PAGE_SEARCH_SNIPPET_NOTE, pages, truncated: false };
+            let size = JSON.stringify(payload).length;
+            for (const p of hits) {
               const description = redact(p.sourceQuery ?? '')
                 .trim()
                 .slice(0, PAGE_DESCRIPTION_MAX_CHARS);
-              return {
-                page: p.name,
-                page_id: p.id,
+              const page = {
+                page: redact(p.name).slice(0, PAGE_NAME_MAX_CHARS),
+                page_id: redact(p.id),
                 ...(description ? { description } : {}),
-                snippet: p.snippet,
+                snippet: redact(p.snippet).slice(0, PAGE_SNIPPET_MAX_CHARS),
               };
-            });
-            return result(
-              { snippet_note: PAGE_SEARCH_SNIPPET_NOTE, pages },
-              pages.flatMap((p) => (p.description ? [p.snippet, p.description] : [p.snippet])),
+              const cost = JSON.stringify(page).length + Number(pages.length > 0);
+              if (size + cost > UNTRUSTED_MAX_CHARS) break;
+              pages.push(page);
+              size += cost;
+            }
+            payload.truncated = truncated || pages.length < hits.length;
+            return toolResult(
+              untrustedVerbatim(JSON.stringify(payload)),
+              pages.flatMap(({ page, snippet, description }) =>
+                description ? [page, snippet, description] : [page, snippet],
+              ),
             );
           });
         },
@@ -463,7 +484,7 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
             const target = operation(ctx, false, signal);
             const page = await target.client.getPage(args.page_id);
             target.guard();
-            return result(page, [String((page as { body?: unknown }).body ?? '')]);
+            return result(page, [page.body]);
           });
         },
       });
@@ -480,13 +501,14 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
           const target = operation(ctx, false, signal);
           const { items, truncated } = await target.client.listPages();
           target.guard();
-          return result({
-            items: items.map(({ id, name }) => ({
-              id,
-              name: redact(name).slice(0, PAGE_LIST_NAME_MAX_CHARS),
-            })),
-            truncated,
-          });
+          const displayed = items.map(({ id, name }) => ({
+            id: redact(id),
+            name: redact(name).slice(0, PAGE_NAME_MAX_CHARS),
+          }));
+          return toolResult(
+            untrustedVerbatim(JSON.stringify({ items: displayed, truncated })),
+            displayed.map(({ name }) => name),
+          );
         });
       },
     });
