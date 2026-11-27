@@ -10,6 +10,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import type { RecalledMemory } from './upstream/client.js';
 import { hash, stripMemory, textOf } from './safety.js';
+import { stripRetrievalWrappers } from './retrieval-text.js';
 import { diagnosticError, type Row } from './telemetry.js';
 
 export type Trace = (row: Row) => void;
@@ -113,7 +114,9 @@ export function excerpt(text: string, max: number): string {
   if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
   return head + marker;
 }
-export const automaticQuery = (prompt: string) => excerpt(stripMemory(prompt).trim(), 4_000);
+const retrievalText = (text: string) => stripMemory(stripRetrievalWrappers(text)).trim();
+
+export const automaticQuery = (prompt: string) => excerpt(retrievalText(prompt), 4_000);
 
 let tokenizer: Tiktoken | undefined;
 const recallTokenizer = () =>
@@ -167,13 +170,13 @@ export function assessmentContext(
       if (m.role === 'user') {
         flush();
         current = {
-          user: excerpt(stripMemory(textOf(m.content)).trim(), MESSAGE_CHARS),
+          user: excerpt(retrievalText(textOf(m.content)), MESSAGE_CHARS),
           assistant: [],
           ids: [entry.sourceEntry.id],
           complete: false,
         };
       } else if (m.role === 'assistant' && current) {
-        const text = stripMemory(textOf(m.content)).trim();
+        const text = retrievalText(textOf(m.content));
         if (text) current.assistant.push(text);
         current.ids.push(entry.sourceEntry.id);
         current.complete = m.stopReason === 'stop' || m.stopReason === 'length';

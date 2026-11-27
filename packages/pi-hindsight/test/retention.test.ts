@@ -70,12 +70,18 @@ describe('persisted conversation evidence', () => {
       expect(firstTurn.source_entry_id).toBeTypeOf('string');
       expect(Number.isFinite(Date.parse(firstTurn.timestamp))).toBe(true);
       expect(server.retains[0].body.items[0]).toMatchObject({
-        context: 'coding agent session',
         strategy: 'conversation',
         observation_scopes: 'shared',
         tags: ['source:chat', 'harness:pi'],
         metadata: { source: 'chat', harness: 'pi', session_id: manager.getSessionId() },
       });
+      for (const { body } of server.retains) {
+        const { context } = body.items[0];
+        expect(context).toMatch(/user turns.*from the user/i);
+        expect(context).toMatch(/assistant turns.*from the coding agent/i);
+        expect(context).toMatch(/assistant proposal.*not a user decision/i);
+        expect(context).toMatch(/test results.*claim, not a verified fact/i);
+      }
     } finally {
       await subject.dispose();
     }
@@ -160,6 +166,68 @@ describe('persisted conversation evidence', () => {
     );
     expect(server.retains).toHaveLength(0);
     expect(server.calls.filter((call) => call.url.pathname.endsWith('/config'))).toHaveLength(1);
+  });
+
+  it('appends only new evidence to a pre-port document with all three host tags', async () => {
+    const r = root(),
+      server = new Server();
+    const { document, checkpoint } = JSON.parse(
+      readFileSync(new URL('./fixtures/pre-port-tags.json', import.meta.url), 'utf8'),
+    );
+    const [header, user, assistant] = document.split('\n').map((line: string) => JSON.parse(line));
+    const { sessionId } = checkpoint;
+    const documentId = `conversation:${sessionId}`;
+    const { timestamp } = header;
+    const file = join(r, 'session.jsonl');
+    const rows = [
+      { type: 'session', version: 3, id: sessionId, timestamp, cwd: r },
+      {
+        type: 'message',
+        id: user.source_entry_id,
+        parentId: null,
+        timestamp,
+        message: { role: 'user', content: user.content, timestamp: Date.parse(user.timestamp) },
+      },
+      {
+        type: 'message',
+        id: assistant.source_entry_id,
+        parentId: user.source_entry_id,
+        timestamp,
+        message: message(assistant.content, Date.parse(assistant.timestamp)),
+      },
+      {
+        type: 'custom',
+        id: 'pre-cursor',
+        parentId: assistant.source_entry_id,
+        timestamp,
+        customType: CURSOR_TYPE,
+        data: checkpoint,
+      },
+    ];
+    writeFileSync(file, `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+    const manager = SessionManager.open(file);
+    server.documents.set(documentId, document);
+    server.operations.set(checkpoint.operationId, { status: 'completed' });
+    const ext = extensionFixture(manager, server, { configPath: config(r) });
+    const content = 'Keep the staging timeout for this release.';
+    const reply = message(content, Date.parse(timestamp) + 1000);
+    const id = manager.appendMessage(reply);
+    await ext.emit('agent_settled');
+
+    const delta = JSON.stringify({
+      role: 'assistant',
+      content,
+      timestamp: new Date(reply.timestamp).toISOString(),
+      source_entry_id: id,
+      source_session_id: sessionId,
+    });
+    expect(server.retains).toHaveLength(1);
+    expect(server.retains[0].body.items[0]).toMatchObject({
+      document_id: documentId,
+      content: delta,
+      update_mode: 'append',
+    });
+    expect(server.documents.get(documentId)).toBe(`${document}\n${delta}`);
   });
 
   it('later Reflect results never rewrite earlier retained sources; only subsequent assistant echoes are excluded', async () => {

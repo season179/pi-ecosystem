@@ -6,6 +6,7 @@ import { Type } from '@earendil-works/pi-ai';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import {
   assessmentContext,
+  automaticQuery,
   ASSESSMENT_MAX_MS,
   RECALL_MAX_MS,
   COOLDOWN_MS,
@@ -349,6 +350,65 @@ it('both Recall queries prioritize the newest exchange without reordering assess
   expect(recent[1].user).toContain('Intermediate configuration discussion.');
   expect(recent[2]).toEqual({ user: 'Credentials saved.', assistant: confirmation });
   await f.ext.emit('agent_settled');
+});
+
+it('removes Pi and Orca wrappers only from retrieval inputs, before applying budgets', async () => {
+  const f = retrievalFixture(root());
+  const pages = `<hindsight_pages>${'page roster text '.repeat(300)}</hindsight_pages>`;
+  const refresh = '<hindsight_page_refresh>internal refresh reminder</hindsight_page_refresh>';
+  const orca = '<orca_context>internal Orca context</orca_context>';
+  const previousUser = 'Did we choose a timeout for the literal `<orca_context>`?';
+  const previousAssistant = 'Only staging uses 30 seconds.';
+  f.manager.appendMessage({
+    role: 'user',
+    content: `${pages}\n${previousUser}\n${orca}`,
+    timestamp: 2,
+  });
+  f.manager.appendMessage(message(`${refresh}\n${previousAssistant}`, 3));
+
+  try {
+    const request =
+      'Compare the literal `<orca_context>` with <orca_context-note>this</orca_context-note>.';
+    await f.send(`${pages}\n${request}\n${orca}\n${refresh}`);
+    await f.ready();
+    expect(recalls(f.server)[0].body.query).toBe(
+      `${request}\n\nRecent conversation (excerpt):\n${previousUser}\n${previousAssistant}`,
+    );
+    expect(f.assessment.calls[0].body.state).toMatchObject({
+      current_request: request,
+      recent_conversation: [{ user: previousUser, assistant: previousAssistant }],
+    });
+  } finally {
+    await f.ext.emit('session_shutdown');
+  }
+});
+
+it('preserves Markdown code examples and unmatched literal delimiters', () => {
+  const examples = [
+    'Compare `` `<orca_context>full example</orca_context>` ``.',
+    '```xml\n<orca_context>\n```',
+    '~~~xml\n<orca_context>\n~~~~',
+    '> ~~~xml\n> <orca_context>\n> ~~~',
+    'Keep <orca_context>, <hindsight_pages>, and </hindsight_page_refresh> as unmatched text.',
+    'Keep <orca_context /> and </orca_context> as literal text.',
+  ];
+  for (const example of examples) {
+    expect(automaticQuery(`${example}\n<orca_context>live wrapper</orca_context>`)).toBe(example);
+  }
+});
+
+it('skips Recall and assessment for nested host blocks without a user request', async () => {
+  const f = retrievalFixture(root());
+  try {
+    const roster = '<hindsight_pages>nested roster</hindsight_pages>';
+    const refresh = `<hindsight_page_refresh>${roster}</hindsight_page_refresh>`;
+    await f.send(`<hindsight_pages>${refresh}outer tail</hindsight_pages>`);
+    expect(f.ext.memoryStatus).toContain('no text to assess');
+    expect(recalls(f.server)).toHaveLength(0);
+    expect(f.assessment.calls).toHaveLength(0);
+  } finally {
+    await f.ext.emit('session_shutdown');
+  }
 });
 
 it('Recall uses token rather than byte capacity, including history labels and truncation markers', () => {
