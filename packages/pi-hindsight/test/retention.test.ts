@@ -128,6 +128,46 @@ describe('persisted conversation evidence', () => {
     expect(server.retains[0].body.items[0].update_mode).toBe('append');
   });
 
+  it('allows the first write to a missing bank, but not a later append on a missing-bank response', async () => {
+    const r = root(),
+      server = new Server(),
+      manager = persisted(r);
+    const ext = extensionFixture(manager, server, { configPath: config(r) });
+    server.bankConfigStatus = 404;
+    server.bankConfig = { detail: `Bank '${BANK}' not found` };
+    exchange(manager, 'first evidence');
+    await ext.emit('agent_settled');
+    expect(server.retains).toHaveLength(1);
+
+    exchange(manager, 'later evidence');
+    await ext.emit('agent_settled');
+    expect(server.retains).toHaveLength(1);
+    expect(ext.status).toContain('document text storage');
+
+    server.bankConfigStatus = 200;
+    server.bankConfig = { bank_id: BANK, config: { store_document_text: true } };
+    await ext.emit('agent_settled');
+    expect(server.retains).toHaveLength(2);
+    expect(server.retains[1].body.items[0].content).toContain('later evidence');
+    expect(server.retains[1].body.items[0].content).not.toContain('first evidence');
+  });
+
+  it.each([
+    ['missing route', 'Not Found', 404],
+    ['different missing bank', "Bank 'other-bank' not found", 404],
+    ['server error', `Bank '${BANK}' not found`, 500],
+  ] as const)('blocks an explicit first write on a %s response', async (_case, detail, status) => {
+    const r = root(),
+      server = new Server();
+    const ext = extensionFixture(persisted(r), server, { configPath: config(r) });
+    server.bankConfigStatus = status;
+    server.bankConfig = { detail };
+    await expect(ext.tool('hindsight_retain', { content: 'Synthetic evidence' })).rejects.toThrow(
+      'document text storage',
+    );
+    expect(server.retains).toHaveLength(0);
+  });
+
   it('blocks a later append when the bank disables document text storage', async () => {
     const r = root(),
       server = new Server(),
@@ -152,7 +192,7 @@ describe('persisted conversation evidence', () => {
     expect(pendingClaims).toEqual([firstOperationId]);
   });
 
-  it('blocks explicit retain when the bank config read fails', async () => {
+  it('blocks explicit retain on a failed config read but permits a confirmed missing bank', async () => {
     const r = root(),
       server = new Server(),
       manager = persisted(r);
@@ -166,6 +206,12 @@ describe('persisted conversation evidence', () => {
     );
     expect(server.retains).toHaveLength(0);
     expect(server.calls.filter((call) => call.url.pathname.endsWith('/config'))).toHaveLength(1);
+
+    server.before = undefined;
+    server.bankConfigStatus = 404;
+    server.bankConfig = { detail: `Bank '${BANK}' not found` };
+    await ext.tool('hindsight_retain', { content: 'Synthetic evidence' });
+    expect(server.retains).toHaveLength(1);
   });
 
   it('appends only new evidence to a pre-port document with all three host tags', async () => {

@@ -193,7 +193,7 @@ export async function retainHistory(options: {
     operationId,
   };
 
-  await client.requireDocumentTextStorage();
+  await client.requireDocumentTextStorage(options.checkpoint ? 'existing' : 'new');
   guard();
   save(next); // Small claim BEFORE sending: unknown writes cannot be resent on resume.
 

@@ -556,7 +556,7 @@ export function createHindsightExtension(options: ExtensionOptions = {}) {
               );
             if (!(await target.client.supportsIdempotentRetain()))
               throw new Error('Hindsight explicit retain needs verified server idempotency');
-            await target.client.requireDocumentTextStorage();
+            await target.client.requireDocumentTextStorage('new');
             target.guard();
 
             const s = stamp(ctx, target);
