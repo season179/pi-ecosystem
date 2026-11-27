@@ -189,6 +189,7 @@ export async function retainHistory(options: {
     operationId,
   };
 
+  await client.requireDocumentTextStorage();
   guard();
   save(next); // Small claim BEFORE sending: unknown writes cannot be resent on resume.
 

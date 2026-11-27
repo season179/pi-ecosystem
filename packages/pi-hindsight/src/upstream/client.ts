@@ -58,7 +58,7 @@ export class HindsightClient {
   bankUrl(suffix = ''): string {
     return `${this.options.apiUrl.replace(/\/$/, '')}/v1/default/banks/${encodeURIComponent(this.options.bank)}${suffix}`;
   }
-  async request(method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown, allowMissing = false): Promise<any> {
+  async request(method: 'GET' | 'POST' | 'PATCH', url: string, body?: unknown, allowMissing: boolean | 'route' = false): Promise<any> {
     const { signal, guard } = this.options;
     guard(); signal.throwIfAborted();
     // Also bound fetch implementations that fail to honor AbortSignal.
@@ -73,8 +73,9 @@ export class HindsightClient {
             body: body === undefined ? undefined : JSON.stringify(body),
           });
           guard(); signal.throwIfAborted();
-          if (response.status === 404 && allowMissing) { await response.body?.cancel(); resolve(undefined); return; }
-          if (!response.ok) { await response.body?.cancel(); throw new Error(`Hindsight HTTP ${response.status}; no automatic retry`); }
+          if (response.status === 404 && allowMissing === true) { await response.body?.cancel(); resolve(undefined); return; }
+          const probeMissingRoute = response.status === 404 && allowMissing === 'route';
+          if (!response.ok && !probeMissingRoute) { await response.body?.cancel(); throw new Error(`Hindsight HTTP ${response.status}; no automatic retry`); }
           const reader = response.body?.getReader();
           const chunks: Uint8Array[] = []; let bytes = 0;
           if (reader) try {
@@ -87,7 +88,13 @@ export class HindsightClient {
             }
           } finally { reader.releaseLock(); }
           const text = Buffer.concat(chunks).toString('utf8');
-          resolve(text ? JSON.parse(text) : {});
+          const value = text ? JSON.parse(text) : {};
+          if (probeMissingRoute) {
+            if (value?.detail !== 'Not Found') throw new Error('Hindsight HTTP 404; no automatic retry');
+            resolve(undefined);
+          } else {
+            resolve(value);
+          }
         } catch (error) {
           // Never expose fetch URLs, tokens, server bodies or parser excerpts.
           reject(error instanceof Error && error.message.startsWith('Hindsight ') ? error : new Error('Hindsight request failed; write outcome may be unknown'));
@@ -96,11 +103,20 @@ export class HindsightClient {
     });
   }
   async supportsIdempotentRetain(): Promise<boolean> {
-    const value = await this.request('GET', `${this.options.apiUrl.replace(/\/$/, '')}/version`);
-    const match = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(value?.api_version ?? '');
+    const root = this.options.apiUrl.replace(/\/$/, '');
+    let value = await this.request('GET', `${root}/v1/version`, undefined, 'route');
+    if (value === undefined) value = await this.request('GET', `${root}/version`);
+    const version = value?.api_version;
+    if (typeof version !== 'string') return false;
+    const match = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(version);
     if (!match) return false;
     const [, major, minor, patch] = match.map(Number);
     return major > 0 || minor > 8 || (minor === 8 && patch >= 6);
+  }
+  async requireDocumentTextStorage(): Promise<void> {
+    const value = await this.request('GET', this.bankUrl('/config')).catch(() => undefined);
+    if (value?.bank_id !== this.options.bank || value?.config?.store_document_text !== true)
+      throw new Error('Hindsight bank document text storage is disabled or unverified; append blocked');
   }
   async retain(content: string, context: string, documentId: string, tags: string[], strategy: string, opts: RetainOptions): Promise<string> {
     const configured = this.options.observationScopes;
