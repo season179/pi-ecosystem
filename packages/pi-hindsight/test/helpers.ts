@@ -38,6 +38,7 @@ export class Server {
   statsPending = [0];
   statsFailed = 0;
   version = '0.10.1';
+  bankConfig: unknown = { config: { store_document_text: true } };
   reflectText = 'Previously retrieved memory says the old timeout was thirty seconds.';
   globalText = 'Global memory: the user prefers concise answers.';
   recallMemories?: RecallFact[];
@@ -63,6 +64,7 @@ export class Server {
     const path = decodeURIComponent(call.url.pathname);
     const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
     if (path === '/version') return json({ api_version: this.version });
+    if (call.method === 'GET' && path.endsWith('/config')) return json(this.bankConfig);
     if (call.method === 'GET' && path.includes('/documents/')) {
       const content = this.documents.get(path.split('/documents/')[1]);
       return content === undefined

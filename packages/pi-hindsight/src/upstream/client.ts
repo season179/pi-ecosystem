@@ -102,6 +102,11 @@ export class HindsightClient {
     const [, major, minor, patch] = match.map(Number);
     return major > 0 || minor > 8 || (minor === 8 && patch >= 6);
   }
+  async requireDocumentTextStorage(): Promise<void> {
+    const value = await this.request('GET', this.bankUrl('/config')).catch(() => undefined);
+    if (value?.config?.store_document_text !== true)
+      throw new Error('Hindsight bank document text storage is disabled or unverified; append blocked');
+  }
   async retain(content: string, context: string, documentId: string, tags: string[], strategy: string, opts: RetainOptions): Promise<string> {
     const configured = this.options.observationScopes;
     const scopes = configured === 'per_source'

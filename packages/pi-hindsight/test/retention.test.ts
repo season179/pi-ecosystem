@@ -81,6 +81,60 @@ describe('persisted conversation evidence', () => {
     }
   });
 
+  it.each([
+    ['disabled', false],
+    ['missing', undefined],
+    ['not a boolean', 'true'],
+  ])('blocks a first append when bank document text storage is %s', async (_case, setting) => {
+    const r = root(),
+      server = new Server(),
+      manager = persisted(r);
+    server.bankConfig = {
+      config: { store_document_text: setting },
+      overrides: { store_document_text: true },
+    };
+    const ext = extensionFixture(manager, server, { configPath: config(r) });
+    exchange(manager, 'initial evidence');
+
+    await ext.emit('agent_settled');
+
+    expect(server.retains).toHaveLength(0);
+    expect(ext.status).toContain('document text storage');
+    expect(
+      server.calls.some(
+        (call) =>
+          call.method === 'GET' &&
+          call.url.pathname === `/v1/default/banks/${encodeURIComponent(BANK)}/config`,
+      ),
+    ).toBe(true);
+    expect(
+      manager
+        .getBranch()
+        .some((entry) => entry.type === 'custom' && entry.customType === CURSOR_TYPE),
+    ).toBe(false);
+
+    server.bankConfig = { config: { store_document_text: true } };
+    await ext.emit('agent_settled');
+    expect(server.retains).toHaveLength(1);
+    expect(server.retains[0].body.items[0].update_mode).toBe('append');
+  });
+
+  it('blocks explicit retain when the bank config read fails', async () => {
+    const r = root(),
+      server = new Server(),
+      manager = persisted(r);
+    const ext = extensionFixture(manager, server, { configPath: config(r) });
+    server.before = (call) => {
+      if (call.url.pathname.endsWith('/config')) throw new Error('mock config read failure');
+    };
+
+    await expect(ext.tool('hindsight_retain', { content: 'Synthetic evidence' })).rejects.toThrow(
+      'document text storage',
+    );
+    expect(server.retains).toHaveLength(0);
+    expect(server.calls.filter((call) => call.url.pathname.endsWith('/config'))).toHaveLength(1);
+  });
+
   it('later Reflect results never rewrite earlier retained sources; only subsequent assistant echoes are excluded', async () => {
     const r = root(),
       server = new Server(),
